@@ -1,0 +1,37 @@
+{
+  "name": "krikbuzz-live-backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Krikbuzz Live API, WebSocket hub and ball simulator",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "node --watch src/server.js",
+    "start": "node src/server.js",
+    "migrate": "node src/db/migrate.js",
+    "seed": "node src/db/seed.js",
+    "db:local": "node scripts/local-db.js",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^9.0.0",
+    "jsonwebtoken": "^9.0.3",
+    "pg": "^8.23.1",
+    "pino": "^10.4.0",
+    "pino-http": "^11.0.0",
+    "ws": "^8.23.4",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "embedded-postgres": "^19.0.0-beta.20",
+    "supertest": "^7.3.2",
+    "vitest": "^5.1.2"
+  }
+}

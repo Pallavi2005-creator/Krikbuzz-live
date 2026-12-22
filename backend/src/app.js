@@ -1,0 +1,34 @@
+/** Express application (no listening): used by the server and by the contract tests. */
+import express from 'express';
+import helmet from 'helmet';
+import { pinoHttp } from 'pino-http';
+import { errorHandler, notFound } from './errors.js';
+import { healthRouter } from './routes/health.js';
+import { authRouter } from './routes/auth.js';
+import { matchesRouter } from './routes/matches.js';
+
+/**
+ * @param {{ db: import('pg').Pool, bus: import('node:events').EventEmitter, logger: any }} deps
+ */
+export function createApp({ db, bus, logger }) {
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+  app.use(helmet({ crossOriginEmbedderPolicy: false }));
+  app.use(
+    pinoHttp({
+      logger,
+      autoLogging: { ignore: (req) => req.url === '/api/health' },
+      customProps: () => ({ component: 'http' }),
+    }),
+  );
+  app.use(express.json({ limit: '16kb' }));
+
+  app.use('/api/health', healthRouter());
+  app.use('/api/auth', authRouter(db));
+  app.use('/api/matches', matchesRouter(db, bus));
+  app.use('/api', notFound);
+
+  app.use(errorHandler(logger));
+  return app;
+}
