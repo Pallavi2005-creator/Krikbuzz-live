@@ -16,7 +16,7 @@ export default async function setup({ provide }) {
   if (!url) {
     const port = 54400 + Math.floor(Math.random() * 500);
     dir = path.join(os.tmpdir(), `krikbuzz-test-pg-${process.pid}-${Date.now()}`);
-    embedded = new EmbeddedPostgres({ databaseDir: dir, user: 'postgres', password: 'postgres', port, persistent: false, onLog: () => {} });
+    embedded = new EmbeddedPostgres({ databaseDir: dir, user: 'postgres', password: 'postgres', port, persistent: false, initdbFlags: ['--encoding=UTF8', '--locale=C'], onLog: () => {} });
     await embedded.initialise();
     await embedded.start();
     await embedded.createDatabase('krikbuzz_test');

@@ -128,6 +128,49 @@ function inningsCard(balls, oversPerInnings, innings, target) {
 }
 
 /**
+ * Score line right after one delivery, sent with every "ball" WebSocket message. It needs only
+ * that ball (which stores the innings totals) and, in the second innings, the target; the
+ * numbers always equal computeScorecard() over the same balls (tested).
+ * @param {object} ball API-shaped ball
+ * @param {{ oversPerInnings: number, target?: number|null }} meta target of the chase (innings 2)
+ */
+export function compactScorecard(ball, { oversPerInnings, target = null }) {
+  const maxBalls = oversPerInnings * 6;
+  const allDone = ball.totalWickets >= 10 || ball.legalBalls >= maxBalls;
+  const firstDone = ball.innings === 1 && allDone;
+  const matchDone = ball.innings === 2 && (allDone || ball.totalRuns >= target);
+  const chaseTarget = ball.innings === 2 ? target : firstDone ? ball.totalRuns + 1 : null;
+
+  let runsNeeded = null;
+  let ballsLeft = null;
+  let requiredRunRate = null;
+  if (chaseTarget != null) {
+    runsNeeded = Math.max(0, chaseTarget - (ball.innings === 2 ? ball.totalRuns : 0));
+    ballsLeft = Math.max(0, maxBalls - (ball.innings === 2 ? ball.legalBalls : 0));
+    requiredRunRate = ballsLeft > 0 ? Math.round((runsNeeded * 600) / ballsLeft) / 100 : null;
+  }
+  return {
+    gameNo: ball.gameNo,
+    innings: ball.innings,
+    oversPerInnings,
+    status: matchDone ? 'completed' : firstDone ? 'innings_break' : 'live',
+    battingTeam: ball.battingTeam,
+    bowlingTeam: ball.bowlingTeam,
+    runs: ball.totalRuns,
+    wickets: ball.totalWickets,
+    overs: oversText(ball.legalBalls),
+    runRate: runRate(ball.totalRuns, ball.legalBalls),
+    target: chaseTarget,
+    runsNeeded,
+    ballsLeft,
+    requiredRunRate,
+    result: matchDone
+      ? resultText({ target, runs: ball.totalRuns, wickets: ball.totalWickets, chasing: ball.battingTeam, defending: ball.bowlingTeam })
+      : null,
+  };
+}
+
+/**
  * @param {object[]} balls API-shaped balls of one game, seq ascending.
  * @param {{ oversPerInnings: number, gameNo?: number }} meta
  */

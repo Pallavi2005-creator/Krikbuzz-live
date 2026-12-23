@@ -13,6 +13,7 @@ import { applyDelivery, createGame, generateDelivery, replayGame } from './engin
 import { matchUpdateFor, persistBall } from './persist.js';
 import { SQUADS } from './teams.js';
 import { BALL_COLUMNS, toApiBall } from '../services/balls.js';
+import { compactScorecard } from '../services/scorecard.js';
 
 export class MatchSimulator {
   /**
@@ -204,12 +205,14 @@ export class MatchSimulator {
     const outcome = generateDelivery(this.state, this.rng);
     const { ball, state, events } = applyDelivery(this.state, outcome);
     const row = await persistBall(this.client, this.matchId, ball, matchUpdateFor(state, events));
+    const storedAt = new Date().toISOString(); // committed: fan-out latency is measured from here
     this.state = state.matchOver ? null : state;
     this.match.last_seq = row.seq;
     if (state.matchOver) this.match.status = 'completed';
 
     const apiBall = toApiBall(row);
-    this.bus.emit('ball', { matchId: this.matchId, ball: apiBall });
+    const scorecard = compactScorecard(apiBall, { oversPerInnings: state.oversPerInnings, target: state.target });
+    this.bus.emit('ball', { matchId: this.matchId, ball: apiBall, scorecard, storedAt });
     if (events.includes('over_end')) {
       this.bus.emit('over_end', { matchId: this.matchId, gameNo: ball.gameNo, innings: ball.innings, over: ball.overNo });
     }
@@ -222,6 +225,7 @@ export class MatchSimulator {
         wickets: ball.totalWickets,
         legalBalls: ball.legalBalls,
         target: ball.innings === 1 ? state.target : null,
+        overComplete: events.includes('over_end'),
       });
     }
     if (events.includes('match_end')) {

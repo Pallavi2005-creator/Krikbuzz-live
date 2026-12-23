@@ -1,6 +1,6 @@
 /** Database reads for matches, balls and scorecards. */
 import { BALL_COLUMNS, toApiBall } from './balls.js';
-import { computeScorecard } from './scorecard.js';
+import { compactScorecard, computeScorecard } from './scorecard.js';
 import { TEAM_A, TEAM_B } from '../sim/teams.js';
 
 export async function getMatchRow(db, id) {
@@ -35,6 +35,27 @@ export async function getGameBalls(db, matchId, gameNo) {
 export async function buildScorecard(db, match, gameNo = match.game_no) {
   const balls = gameNo > 0 ? await getGameBalls(db, match.id, gameNo) : [];
   return computeScorecard(balls, { oversPerInnings: match.overs_per_innings, gameNo });
+}
+
+/** Pairs each ball with the compact scorecard as it stood after that ball (any mix of games). */
+export async function withScorecards(db, match, balls) {
+  const chases = [...new Set(balls.filter((b) => b.innings === 2).map((b) => b.gameNo))];
+  const targets = new Map();
+  if (chases.length) {
+    const { rows } = await db.query(
+      `SELECT game_no, max(total_runs) + 1 AS target FROM balls
+       WHERE match_id = $1 AND innings = 1 AND game_no = ANY($2::int[]) GROUP BY game_no`,
+      [match.id, chases],
+    );
+    for (const r of rows) targets.set(r.game_no, r.target);
+  }
+  return balls.map((ball) => ({
+    ball,
+    scorecard: compactScorecard(ball, {
+      oversPerInnings: match.overs_per_innings,
+      target: ball.innings === 2 ? targets.get(ball.gameNo) : null,
+    }),
+  }));
 }
 
 export function toApiMatch(m, scorecard = null) {

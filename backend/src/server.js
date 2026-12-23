@@ -1,6 +1,6 @@
 /**
  * Entry point: migrate, make sure the demo match exists, start the HTTP server and the
- * ball simulator. Phase 2 attaches the WebSocket hub to this same HTTP server.
+ * ball simulator. The WebSocket hub shares the HTTP server.
  */
 import http from 'node:http';
 import { assertConfig, config } from './config.js';
@@ -12,6 +12,9 @@ import { createApp } from './app.js';
 import { ensureDemoMatch } from './services/matchService.js';
 import { upsertAdmin } from './services/authService.js';
 import { MatchSimulator } from './sim/simulator.js';
+import { createBroadcaster } from './realtime/broadcaster.js';
+import { RealtimeHub } from './realtime/hub.js';
+import { MatchEvents } from './realtime/matchEvents.js';
 
 async function main() {
   assertConfig();
@@ -25,8 +28,14 @@ async function main() {
   }
 
   const bus = createBus();
-  const app = createApp({ db, bus, logger });
+  const broadcaster = createBroadcaster();
+  const hub = new RealtimeHub({ db, broadcaster, logger, ...config.ws });
+  const matchEvents = new MatchEvents({ db, bus, broadcaster, logger });
+  matchEvents.start();
+  await matchEvents.recover(config.sim.matchId);
+  const app = createApp({ db, bus, logger, broadcaster, getMetrics: () => hub.getMetrics() });
   const server = http.createServer(app);
+  hub.attach(server);
 
   const simulator = new MatchSimulator({
     pool: db,
@@ -48,6 +57,8 @@ async function main() {
     logger.info({ signal }, 'shutting down');
     server.close();
     await simulator.stop();
+    await matchEvents.stop();
+    await hub.close();
     await db.end();
     process.exit(0);
   };

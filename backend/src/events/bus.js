@@ -1,7 +1,7 @@
 /**
- * In-process event bus between the simulator and its consumers (the WebSocket hub in Phase 2).
- * Events: 'ball', 'game_start', 'over_end', 'innings_end', 'match_end'.
- * Phase 4 swaps this for Redis pub/sub so several instances share one stream.
+ * In-process domain events from the simulator: 'ball', 'game_start', 'over_end', 'innings_end',
+ * 'match_end'. They fire only on the instance that is bowling; realtime/matchEvents.js turns
+ * them into client messages on the broadcaster, which is the part Phase 4 puts on Redis.
  */
 import { EventEmitter } from 'node:events';
 

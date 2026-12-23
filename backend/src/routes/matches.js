@@ -10,8 +10,9 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { HttpError } from '../errors.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
+import { loadMatch as matchLoader } from '../middleware/loadMatch.js';
 import {
-  buildScorecard, getBallsSince, getMatchRow, listMatchRows, toApiMatch,
+  buildScorecard, getBallsSince, listMatchRows, toApiMatch,
 } from '../services/matchService.js';
 
 export const BALLS_DEFAULT_LIMIT = 5000;
@@ -35,12 +36,7 @@ export function matchesRouter(db, bus) {
   const router = Router();
   const auth = requireAuth(db);
 
-  async function loadMatch(req, _res, next) {
-    const match = await getMatchRow(db, req.params.id);
-    if (!match) throw new HttpError(404, 'Match not found');
-    req.match = match;
-    next();
-  }
+  const loadMatch = matchLoader(db);
 
   router.get('/', async (_req, res) => {
     const rows = await listMatchRows(db);

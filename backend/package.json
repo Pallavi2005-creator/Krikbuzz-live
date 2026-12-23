@@ -13,6 +13,8 @@
     "migrate": "node src/db/migrate.js",
     "seed": "node src/db/seed.js",
     "db:local": "node scripts/local-db.js",
+    "loadtest": "node scripts/loadtest/index.js",
+    "reconnecttest": "node scripts/loadtest/reconnect.js",
     "test": "vitest run",
     "test:watch": "vitest"
   },

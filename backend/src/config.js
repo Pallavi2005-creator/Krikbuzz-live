@@ -25,6 +25,15 @@ export const config = {
   adminEmail: process.env.ADMIN_EMAIL || '',
   adminPassword: process.env.ADMIN_PASSWORD || '',
   adminName: process.env.ADMIN_NAME || 'Admin',
+  ws: {
+    heartbeatMs: int(process.env.WS_HEARTBEAT_MS, 20_000),
+    maxBufferedBytes: int(process.env.WS_MAX_BUFFERED_BYTES, 1_000_000),
+    metricsLogMs: int(process.env.WS_METRICS_LOG_MS, 60_000),
+  },
+  chat: {
+    limit: int(process.env.CHAT_RATE_LIMIT, 5),
+    windowMs: int(process.env.CHAT_RATE_WINDOW_MS, 10_000),
+  },
   sim: {
     enabled: process.env.SIM_ENABLED !== 'false',
     matchId: 'demo',

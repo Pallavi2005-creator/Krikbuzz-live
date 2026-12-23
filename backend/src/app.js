@@ -6,11 +6,27 @@ import { errorHandler, notFound } from './errors.js';
 import { healthRouter } from './routes/health.js';
 import { authRouter } from './routes/auth.js';
 import { matchesRouter } from './routes/matches.js';
+import { predictionsRouter } from './routes/predictions.js';
+import { chatRouter } from './routes/chat.js';
+import { metricsRouter } from './routes/metrics.js';
+import { config } from './config.js';
+import { createBroadcaster } from './realtime/broadcaster.js';
+import { createMemoryRateLimiter } from './services/rateLimiter.js';
+import { createModerator } from './services/moderation.js';
 
 /**
- * @param {{ db: import('pg').Pool, bus: import('node:events').EventEmitter, logger: any }} deps
+ * @param {{ db: import('pg').Pool, bus: import('node:events').EventEmitter, logger: any,
+ *           broadcaster?: any, moderator?: any, chatLimiter?: any, getMetrics?: () => object }} deps
  */
-export function createApp({ db, bus, logger }) {
+export function createApp({
+  db,
+  bus,
+  logger,
+  broadcaster = createBroadcaster(),
+  moderator = createModerator(),
+  chatLimiter = createMemoryRateLimiter(config.chat),
+  getMetrics = () => ({}),
+}) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
@@ -27,6 +43,9 @@ export function createApp({ db, bus, logger }) {
   app.use('/api/health', healthRouter());
   app.use('/api/auth', authRouter(db));
   app.use('/api/matches', matchesRouter(db, bus));
+  app.use('/api/matches/:id', predictionsRouter(db));
+  app.use('/api/matches/:id', chatRouter({ db, broadcaster, moderator, chatLimiter }));
+  app.use('/api/metrics', metricsRouter(db, getMetrics));
   app.use('/api', notFound);
 
   app.use(errorHandler(logger));
