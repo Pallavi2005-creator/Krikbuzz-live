@@ -15,6 +15,13 @@ import { MatchSimulator } from './sim/simulator.js';
 import { createBroadcaster } from './realtime/broadcaster.js';
 import { RealtimeHub } from './realtime/hub.js';
 import { MatchEvents } from './realtime/matchEvents.js';
+import { providersFromEnv } from './llm/providers.js';
+import { LlmService } from './llm/llmService.js';
+import { CommentaryService } from './ai/commentary.js';
+import { AskService } from './ai/ask.js';
+import { SummaryService } from './ai/inningsSummary.js';
+import { createLlmChecker, personalInfoChecker } from './ai/moderationLlm.js';
+import { blocklistChecker, createModerator } from './services/moderation.js';
 
 async function main() {
   assertConfig();
@@ -30,10 +37,24 @@ async function main() {
   const bus = createBus();
   const broadcaster = createBroadcaster();
   const hub = new RealtimeHub({ db, broadcaster, logger, ...config.ws });
-  const matchEvents = new MatchEvents({ db, bus, broadcaster, logger });
+  const llm = new LlmService({ providers: providersFromEnv(process.env), logger });
+  if (llm.configured) logger.info({ providers: llm.providers.map((p) => `${p.name}:${p.model}`) }, 'AI enabled');
+  else logger.warn('no LLM key set: commentary, answers and summaries use templates, chat uses the blocklist');
+
+  const matchEvents = new MatchEvents({ db, bus, broadcaster, logger, summaries: new SummaryService({ db, llm, logger }) });
   matchEvents.start();
   await matchEvents.recover(config.sim.matchId);
-  const app = createApp({ db, bus, logger, broadcaster, getMetrics: () => hub.getMetrics() });
+  const commentary = new CommentaryService({ db, bus, broadcaster, llm, logger, hasViewers: (id) => hub.clientCount(id) > 0 });
+  commentary.start();
+  await commentary.recover(config.sim.matchId);
+  const ask = new AskService({ db, llm, logger });
+  const moderator = createModerator({ checkers: [blocklistChecker, personalInfoChecker, ...(llm.configured ? [createLlmChecker({ llm, logger })] : [])] });
+
+  const app = createApp({
+    db, bus, logger, broadcaster, moderator, ask,
+    getMetrics: () => hub.getMetrics(),
+    getAiMetrics: () => ({ llm: llm.getMetrics(), commentary: commentary.stats, ask: ask.stats }),
+  });
   const server = http.createServer(app);
   hub.attach(server);
 
@@ -58,6 +79,7 @@ async function main() {
     server.close();
     await simulator.stop();
     await matchEvents.stop();
+    await commentary.stop();
     await hub.close();
     await db.end();
     process.exit(0);

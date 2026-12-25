@@ -3,7 +3,7 @@ import { ballLabel, oversText } from '../sim/rules.js';
 
 export const BALL_COLUMNS = `match_id, seq, game_no, innings, batting_team, bowling_team, over_no, ball_in_over,
   legal, batter, non_striker, bowler, runs_bat, extras, extra_type, is_wicket, wicket_kind, dismissed,
-  free_hit, total_runs, total_wickets, legal_balls, commentary, created_at`;
+  free_hit, total_runs, total_wickets, legal_balls, commentary, commentary_source, created_at`;
 
 export function toApiBall(r) {
   const extraType = r.extra_type;
@@ -34,6 +34,7 @@ export function toApiBall(r) {
     overs: oversText(r.legal_balls),
     label: ballLabel({ extraType, extras: r.extras, runsBat: r.runs_bat, isWicket: r.is_wicket }),
     commentary: r.commentary,
+    commentarySource: r.commentary_source,
     createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : r.created_at,
   };
 }

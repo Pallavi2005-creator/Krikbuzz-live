@@ -59,6 +59,10 @@ export class RealtimeHub {
     });
   }
 
+  clientCount(matchId) {
+    return this.rooms.get(matchId)?.size ?? 0;
+  }
+
   getMetrics() {
     const clients = {};
     for (const [matchId, room] of this.rooms) clients[matchId] = room.size;

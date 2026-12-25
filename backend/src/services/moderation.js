@@ -1,6 +1,6 @@
 /**
  * Chat moderation. createModerator() runs checkers in order and stops at the first block.
- * The local blocklist is the fast first line; Phase 3 adds the AI moderator as a second checker.
+ * The local blocklist is the fast first line; ai/moderationLlm.js adds personal-info and AI checkers.
  *
  * The blocklist undoes common disguises first: accents and look-alike letters, zero-width
  * characters, leetspeak (sh1t, @sshole), masking (f**k), stretched letters (fuuuck) and
@@ -127,11 +127,13 @@ export async function blocklistChecker(text) {
 export function createModerator({ checkers = [blocklistChecker] } = {}) {
   return {
     async moderate(text, context = {}) {
+      let unmoderated = false;
       for (const check of checkers) {
         const verdict = await check(text, context);
         if (!verdict.allowed) return verdict;
+        if (verdict.unmoderated) unmoderated = true;
       }
-      return { allowed: true };
+      return unmoderated ? { allowed: true, unmoderated } : { allowed: true };
     },
   };
 }

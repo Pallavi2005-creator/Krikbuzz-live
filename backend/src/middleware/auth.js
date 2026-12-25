@@ -17,6 +17,21 @@ export function requireAuth(db) {
   };
 }
 
+/** For public endpoints that treat known fans differently: a missing or bad token means anonymous. */
+export function optionalAuth(db) {
+  return async (req, _res, next) => {
+    const [scheme, token] = (req.get('authorization') || '').split(' ');
+    if (scheme.toLowerCase() === 'bearer' && token) {
+      try {
+        req.user = await findUserById(db, verifyToken(token));
+      } catch (err) {
+        if (!(err instanceof HttpError)) throw err;
+      }
+    }
+    next();
+  };
+}
+
 export function requireRole(...roles) {
   return (req, _res, next) => {
     if (!req.user) throw new HttpError(401, 'Missing bearer token');

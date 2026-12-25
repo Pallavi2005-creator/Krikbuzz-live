@@ -4,8 +4,8 @@ A real-time cricket match centre with AI. A ball simulator drives an always-live
 (`demo`), every delivery is stored with an increasing sequence number, and fans get each ball
 over a WebSocket within a second.
 
-> Build status: **Phases 1 and 2 of 4 done** (backend, realtime hub, predictions, chat). AI comes
-> in Phase 3, the web app, scaling and deployment in Phase 4.
+> Build status: **Phases 1 to 3 of 4 done** (backend, realtime hub, predictions, chat, AI). The web
+> app, scaling and deployment come in Phase 4.
 
 ## Project layout
 
@@ -21,6 +21,8 @@ backend/    Node.js 20+ (Express 5, ws, Postgres)
   src/sim/              cricket engine, simulator (advisory-lock leader), persistence
   src/events/           in-process event bus from the simulator
   src/realtime/         WebSocket hub, broadcaster (Redis in Phase 4), match events, metrics
+  src/llm/              LLM providers: fallback, timeouts, retries, quotas
+  src/ai/               commentary, Ask the match, fact guard, AI moderation, innings summaries
   scripts/loadtest/     50-client load test and reconnect test
   tests/                unit, contract and simulator tests
 frontend/   React + Vite (scaffold; built in Phase 4)
@@ -55,8 +57,9 @@ The suite starts its own throwaway Postgres (or uses `TEST_DATABASE_URL`). It co
 scorecard maths, engine invariants over hundreds of random games, every API contract, and the
 live simulator (cadence, seq order, looping, restart, pause/reset, single leader), the WebSocket
 hub (fan-out, replay under load, gap repair, heartbeats, slow clients), predictions and chat.
+All LLM calls are mocked in tests. To check your real keys: set `LIVE_LLM=1` and run `npx vitest run tests/liveLlm`.
 
-With the API running (add `-- --url https://...` to test a deployed server):
+With the API running (for options, call the script directly, e.g. `node scripts/loadtest/index.js --url https://... --clients 50 --seconds 40`; PowerShell drops the `--` that `npm run` needs):
 
 ```bash
 npm run loadtest        # 50 fans: every ball, in order, once, within 1 s
@@ -81,7 +84,9 @@ npm run reconnecttest   # drop for 10 s, reconnect, nothing missed or repeated
 | GET | `/api/matches/:id/leaderboard?game=<n>` | `{rank, userId, name, points, correct, predictions}` for the current game |
 | POST | `/api/matches/:id/chat` | auth: `{text}` (1-280 chars); 422 blocked (`reason`), 429 over 5 messages per 10 s (`Retry-After`) |
 | GET | `/api/matches/:id/chat?limit=50` | recent messages, oldest first |
-| GET | `/api/metrics` | admin only: connected clients, fan-out times, replays |
+| POST | `/api/matches/:id/ask` | `{question}` -> `{answer, grounded, refused, facts, intent, source}`; 10 a minute per fan or IP (429) |
+| GET | `/api/matches/:id/summary?game=<n>` | latest innings summaries, each with exactly 3 highlights |
+| GET | `/api/metrics` | admin only: connected clients, fan-out times, replays, AI usage |
 
 Auth: `Authorization: Bearer <token>` (JWT, HS256). Roles `fan` and `admin` are checked on the
 server against the database; sign-ups are always fans; the admin comes from `ADMIN_EMAIL` /
@@ -101,7 +106,8 @@ server against the database; sign-ups are always fans; the admin comes from `ADM
 | `prediction_window` | an over opens (`status: open`) or its first ball locks it (`locked`) |
 | `leaderboard` | after each over is scored |
 | `chat` | a fan's message |
-| `innings_end`, `match_end` | sent live; after a reconnect read `scorecard.status` on the replayed balls |
+| `commentary` | `seq`, `text`, `source`: a `template` line right after each ball, then maybe an `ai` line for the same `seq` that replaces it |
+| `innings_end`, `match_end` | `innings_end` has `summary` and 3 `highlights`, and may come again with `updated: true` and AI wording. After a reconnect read `scorecard.status` on the replayed balls |
 | `pong` | reply to `{ "type": "ping", "t": <ms> }` |
 
 How gaps are avoided: the socket is subscribed first and live messages are queued, then missed balls
@@ -115,6 +121,42 @@ committed before they are published, so none can fall between the two.
 - All runs in the over count, extras included: exact bucket 10 points, adjacent bucket 3, else 0.
 - An over cut short because the innings ended is scored on the runs made; an over never bowled is `void`.
 - Once a match ends, predictions are for the next game, which starts one ball later.
+
+## AI
+
+Everything works without a key (templates, rules and the blocklist). Keys go in `backend/.env`:
+`GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`; `LLM_PROVIDERS` sets the order. A provider that
+is rate-limited or down is skipped and the next one is tried. Free tiers are small (Groq: 10 calls a
+minute, 100 a day per model), so commentary goes to Gemini first when its key is set, uses one call per over, only while a fan is watching, and at
+most half of the quota; the rest is kept for Ask, moderation and summaries.
+
+### How we stop the AI from inventing stats
+
+1. **The AI never computes or recalls a stat.** For Ask the match, a question is matched to a fixed list
+   of tools (rules first, the LLM only for wording the rules do not know, and its choice must be on the list).
+2. **Our code computes the answer** from the stored balls, with the same scorecard function as the API,
+   as facts plus a complete, correct sentence.
+3. **The AI may only reword that sentence.** It is given the facts, not the fan's question, so a prompt
+   injection cannot reach it.
+4. **Every AI sentence is checked** (`src/ai/factGuard.js`). A number that is not in the facts, a true number
+   with the wrong unit ("30 runs" for 30 balls), a name that is not in the facts, or a claim such as
+   "century" or "career" throws the sentence away, and the computed one is used.
+5. **What the balls cannot answer is refused**: ages, careers, other matches, weather, the future,
+   unknown players. Lists of several people and numbers are never reworded, since two true numbers
+   could be swapped.
+
+Commentary has the same check against its own ball, plus three more: what it says happened must match (no
+"six" on a four), batter and bowler must not be swapped, and every word must be on an approved list
+(`src/ai/commentaryWords.js`) or come from that ball's data, so invented details such as shot names or
+field positions cannot get through. The AI writes two versions of each line and the first that passes is used.
+For Ask and summaries the check covers numbers, names and known claims; it does not judge adjectives.
+
+### Chat moderation
+
+Blocklist, then personal info (phone, email), then the LLM. Blocked messages get 422 with a reason.
+**Trade-off:** the LLM step fails open. If it takes over 1.9 s or is unavailable, a message that passed the
+first two is allowed and logged with `unmoderated: true`, so chat never stops because an API did.
+Results for identical text are cached for an hour.
 
 ## How the demo match works
 

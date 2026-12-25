@@ -4,6 +4,7 @@ import { ensureDemoMatch } from '../src/services/matchService.js';
 import { applyDelivery, createGame, generateDelivery } from '../src/sim/engine.js';
 import { matchUpdateFor, persistBall } from '../src/sim/persist.js';
 import { SQUADS, TEAM_A, TEAM_B } from '../src/sim/teams.js';
+import { ballLabel } from '../src/sim/rules.js';
 import { mulberry32 } from '../src/sim/rng.js';
 
 export function testPool() {
@@ -11,7 +12,7 @@ export function testPool() {
 }
 
 export async function resetDb(pool, { oversPerInnings = 20, msPerBall = 2500 } = {}) {
-  await pool.query('TRUNCATE balls, predictions, chat_messages, users, matches RESTART IDENTITY CASCADE');
+  await pool.query('TRUNCATE balls, innings_summaries, predictions, chat_messages, users, matches RESTART IDENTITY CASCADE');
   await ensureDemoMatch(pool, { oversPerInnings, msPerBall });
 }
 
@@ -79,6 +80,6 @@ export function engineToApi(ball, seq) {
     totalRuns: ball.totalRuns,
     totalWickets: ball.totalWickets,
     legalBalls: ball.legalBalls,
-    label: '',
+    label: ballLabel(ball),
   };
 }

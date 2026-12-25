@@ -9,6 +9,9 @@ import { matchesRouter } from './routes/matches.js';
 import { predictionsRouter } from './routes/predictions.js';
 import { chatRouter } from './routes/chat.js';
 import { metricsRouter } from './routes/metrics.js';
+import { aiRouter } from './routes/ai.js';
+import { AskService } from './ai/ask.js';
+import { LlmService } from './llm/llmService.js';
 import { config } from './config.js';
 import { createBroadcaster } from './realtime/broadcaster.js';
 import { createMemoryRateLimiter } from './services/rateLimiter.js';
@@ -16,7 +19,8 @@ import { createModerator } from './services/moderation.js';
 
 /**
  * @param {{ db: import('pg').Pool, bus: import('node:events').EventEmitter, logger: any,
- *           broadcaster?: any, moderator?: any, chatLimiter?: any, getMetrics?: () => object }} deps
+ *           broadcaster?: any, moderator?: any, chatLimiter?: any, askLimiter?: any,
+ *           ask?: AskService, getMetrics?: () => object, getAiMetrics?: () => object }} deps
  */
 export function createApp({
   db,
@@ -25,7 +29,10 @@ export function createApp({
   broadcaster = createBroadcaster(),
   moderator = createModerator(),
   chatLimiter = createMemoryRateLimiter(config.chat),
+  askLimiter = createMemoryRateLimiter(config.ask),
+  ask = new AskService({ db, logger, llm: new LlmService({ providers: [], logger }) }),
   getMetrics = () => ({}),
+  getAiMetrics = null,
 }) {
   const app = express();
   app.disable('x-powered-by');
@@ -45,7 +52,8 @@ export function createApp({
   app.use('/api/matches', matchesRouter(db, bus));
   app.use('/api/matches/:id', predictionsRouter(db));
   app.use('/api/matches/:id', chatRouter({ db, broadcaster, moderator, chatLimiter }));
-  app.use('/api/metrics', metricsRouter(db, getMetrics));
+  app.use('/api/matches/:id', aiRouter({ db, ask, askLimiter }));
+  app.use('/api/metrics', metricsRouter(db, getMetrics, getAiMetrics));
   app.use('/api', notFound);
 
   app.use(errorHandler(logger));

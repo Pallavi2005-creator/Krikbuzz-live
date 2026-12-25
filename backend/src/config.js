@@ -34,6 +34,10 @@ export const config = {
     limit: int(process.env.CHAT_RATE_LIMIT, 5),
     windowMs: int(process.env.CHAT_RATE_WINDOW_MS, 10_000),
   },
+  ask: {
+    limit: int(process.env.ASK_RATE_LIMIT, 10),
+    windowMs: int(process.env.ASK_RATE_WINDOW_MS, 60_000),
+  },
   sim: {
     enabled: process.env.SIM_ENABLED !== 'false',
     matchId: 'demo',

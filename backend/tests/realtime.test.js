@@ -8,6 +8,8 @@ import { logger } from '../src/logger.js';
 import { createBroadcaster } from '../src/realtime/broadcaster.js';
 import { RealtimeHub } from '../src/realtime/hub.js';
 import { MatchEvents } from '../src/realtime/matchEvents.js';
+import { SummaryService } from '../src/ai/inningsSummary.js';
+import { LlmService } from '../src/llm/llmService.js';
 import { MatchSimulator } from '../src/sim/simulator.js';
 import { mulberry32 } from '../src/sim/rng.js';
 import { insertDemoBalls, resetDb, testPool } from './helpers.js';
@@ -39,7 +41,8 @@ async function boot({ simulate = true, hubOptions = {} } = {}) {
   const bus = createBus();
   const broadcaster = createBroadcaster();
   const hub = new RealtimeHub({ db: pool, broadcaster, logger, ...hubOptions });
-  const events = new MatchEvents({ db: pool, bus, broadcaster, logger });
+  const summaries = new SummaryService({ db: pool, logger, llm: new LlmService({ providers: [], logger }) });
+  const events = new MatchEvents({ db: pool, bus, broadcaster, logger, summaries });
   events.start();
   const app = createApp({ db: pool, bus, logger, broadcaster, getMetrics: () => hub.getMetrics() });
   const server = http.createServer(app);
