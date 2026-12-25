@@ -20,7 +20,13 @@ import { LlmService } from './llm/llmService.js';
 import { CommentaryService } from './ai/commentary.js';
 import { AskService } from './ai/ask.js';
 import { SummaryService } from './ai/inningsSummary.js';
-import { createLlmChecker, personalInfoChecker } from './ai/moderationLlm.js';
+import { createLlmChecker, MODERATION_CACHE_MS, personalInfoChecker } from './ai/moderationLlm.js';
+import { createMemoryRateLimiter } from './services/rateLimiter.js';
+import { pruneOldGames } from './services/retention.js';
+import { connectRedis } from './redis/redis.js';
+import { createRedisBroadcaster } from './redis/redisBroadcaster.js';
+import { createRedisCache } from './redis/redisCache.js';
+import { createRedisRateLimiter } from './redis/redisRateLimiter.js';
 import { blocklistChecker, createModerator } from './services/moderation.js';
 
 async function main() {
@@ -35,8 +41,12 @@ async function main() {
   }
 
   const bus = createBus();
-  const broadcaster = createBroadcaster();
-  const hub = new RealtimeHub({ db, broadcaster, logger, ...config.ws });
+  // With REDIS_URL, several instances act as one; without it, everything stays in this process.
+  const redis = connectRedis(config.redisUrl, logger);
+  let hub;
+  const broadcaster = redis ? createRedisBroadcaster({ redis, logger, localCounts: () => hub?.counts() ?? {} }) : createBroadcaster();
+  const limiter = (options) => (redis ? createRedisRateLimiter({ redis, ...options }) : createMemoryRateLimiter(options));
+  hub = new RealtimeHub({ db, broadcaster, logger, ...config.ws });
   const llm = new LlmService({ providers: providersFromEnv(process.env), logger });
   if (llm.configured) logger.info({ providers: llm.providers.map((p) => `${p.name}:${p.model}`) }, 'AI enabled');
   else logger.warn('no LLM key set: commentary, answers and summaries use templates, chat uses the blocklist');
@@ -44,15 +54,27 @@ async function main() {
   const matchEvents = new MatchEvents({ db, bus, broadcaster, logger, summaries: new SummaryService({ db, llm, logger }) });
   matchEvents.start();
   await matchEvents.recover(config.sim.matchId);
-  const commentary = new CommentaryService({ db, bus, broadcaster, llm, logger, hasViewers: (id) => hub.clientCount(id) > 0 });
+  const commentary = new CommentaryService({ db, bus, broadcaster, llm, logger, hasViewers: (id) => hub.clientCount(id) + (broadcaster.remoteViewers?.(id) ?? 0) > 0 });
   commentary.start();
   await commentary.recover(config.sim.matchId);
+  bus.on('game_start', ({ matchId, gameNo }) => {
+    pruneOldGames(db, matchId, gameNo, config.keepGames).then(
+      (balls) => balls && logger.info({ balls }, 'old games deleted'),
+      (err) => logger.error({ err }, 'could not delete old games'),
+    );
+  });
   const ask = new AskService({ db, llm, logger });
-  const moderator = createModerator({ checkers: [blocklistChecker, personalInfoChecker, ...(llm.configured ? [createLlmChecker({ llm, logger })] : [])] });
+  const moderator = createModerator({ checkers: [blocklistChecker, personalInfoChecker, ...(llm.configured ? [createLlmChecker({
+    llm, logger, sharedCache: redis && createRedisCache({ redis, prefix: 'krikbuzz:moderation:', ttlMs: MODERATION_CACHE_MS }),
+  })] : [])] });
 
   const app = createApp({
     db, bus, logger, broadcaster, moderator, ask,
-    getMetrics: () => hub.getMetrics(),
+    chatLimiter: limiter(config.chat),
+    askLimiter: limiter(config.ask),
+    corsOrigins: config.corsOrigins,
+    websiteDir: config.websiteDir,
+    getMetrics: () => ({ ...hub.getMetrics(), simulatorLeader: simulator.isLeader, redis: redis ? redis.commands.status : 'off' }),
     getAiMetrics: () => ({ llm: llm.getMetrics(), commentary: commentary.stats, ask: ask.stats }),
   });
   const server = http.createServer(app);
@@ -81,6 +103,8 @@ async function main() {
     await matchEvents.stop();
     await commentary.stop();
     await hub.close();
+    broadcaster.close?.();
+    await redis?.close();
     await db.end();
     process.exit(0);
   };

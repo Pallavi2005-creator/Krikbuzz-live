@@ -19,7 +19,7 @@ export const BALLS_DEFAULT_LIMIT = 5000;
 export const BALLS_MAX_LIMIT = 10000;
 
 const ballsQuery = z.object({
-  since: z.coerce.number({ invalid_type_error: 'must be a number' }).int('must be an integer').min(0, 'must be 0 or more').default(0),
+  since: z.coerce.number({ error: 'must be a number' }).int('must be an integer').min(0, 'must be 0 or more').default(0),
   limit: z.coerce.number().int().min(1).max(BALLS_MAX_LIMIT).default(BALLS_DEFAULT_LIMIT),
 });
 

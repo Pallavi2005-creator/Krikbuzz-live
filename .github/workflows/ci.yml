@@ -1,0 +1,96 @@
+name: CI
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions: { contents: read }
+concurrency: { group: 'ci-${{ github.ref }}', cancel-in-progress: true }
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults: { run: { working-directory: backend } }
+    services:
+      postgres: &postgres
+        image: postgres:17-alpine
+        env: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: krikbuzz_test }
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 3s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: --health-cmd "redis-cli ping" --health-interval 3s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/krikbuzz_test
+      TEST_REDIS_URL: redis://localhost:6379
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: backend/package-lock.json }
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults: { run: { working-directory: frontend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  site:
+    name: contract and browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres: *postgres
+    env:
+      E2E_DATABASE_URL: postgres://postgres:postgres@localhost:5432/krikbuzz_test
+      ADMIN_EMAIL: admin@example.com
+      ADMIN_PASSWORD: admin-pass-123
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --prefix backend
+      - run: npm ci --prefix frontend
+      - run: npm run build --prefix frontend
+      - name: Start the site
+        run: |
+          node backend/scripts/e2e-server.js > server.log 2>&1 &
+          timeout 60 sh -c 'until curl -sf http://localhost:8090/api/health; do sleep 1; done'
+      - run: npm run test:contract --prefix backend
+        env: { CONTRACT_URL: 'http://localhost:8090' }
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - run: npm run test:e2e
+        working-directory: frontend
+        env: { BASE_URL: 'http://localhost:8090' }
+      - if: failure()
+        run: cat server.log
+
+  two-instances:
+    name: docker-compose with two instances
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: docker compose up --build --detach
+      - run: timeout 90 sh -c 'until curl -sf http://localhost:8088/api/health; do sleep 1; done'
+      - run: npm ci --prefix backend
+      - name: 50 fans spread over both instances
+        run: node scripts/loadtest/index.js --url http://localhost:8088 --clients 50 --seconds 30
+        working-directory: backend
+      - name: Reconnect through the load balancer
+        run: node scripts/loadtest/reconnect.js --url http://localhost:8088
+        working-directory: backend
+      - if: failure()
+        run: docker compose logs --tail 100

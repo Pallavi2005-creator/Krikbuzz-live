@@ -1,6 +1,8 @@
 /**
  * Runtime configuration, read once from environment variables (.env in development).
  */
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 
 dotenv.config({ quiet: true });
@@ -18,6 +20,11 @@ export const config = {
   databaseSsl: process.env.DATABASE_SSL === 'true',
   dbPoolMax: int(process.env.DB_POOL_MAX, 10),
   autoMigrate: process.env.AUTO_MIGRATE !== 'false',
+  redisUrl: process.env.REDIS_URL || '',
+  corsOrigins: (process.env.CORS_ORIGINS || '').split(',').map((s) => s.trim().replace(/\/$/, '')).filter(Boolean),
+  websiteDir: process.env.WEBSITE_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'frontend', 'dist'),
+  trustProxy: int(process.env.TRUST_PROXY_HOPS, 1),
+  keepGames: int(process.env.KEEP_GAMES, 200),
   jwtSecret: process.env.JWT_SECRET || '',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
   authRateLimit: int(process.env.AUTH_RATE_LIMIT, 300),
@@ -43,7 +50,7 @@ export const config = {
     matchId: 'demo',
     msPerBall: int(process.env.SIM_MS_PER_BALL, 2500),
     oversPerInnings: int(process.env.SIM_OVERS_PER_INNINGS, 20),
-    lockRetryMs: int(process.env.SIM_LOCK_RETRY_MS, 5000),
+    lockRetryMs: int(process.env.SIM_LOCK_RETRY_MS, 1000),
   },
 };
 
@@ -55,6 +62,7 @@ export function assertConfig() {
   if (config.sim.msPerBall < 100 || config.sim.msPerBall > 3000) {
     throw new Error('SIM_MS_PER_BALL must be between 100 and 3000 (the demo needs a ball at least every 3 s)');
   }
+  if (config.keepGames < 2) throw new Error('KEEP_GAMES must be at least 2');
   if (config.sim.oversPerInnings < 1 || config.sim.oversPerInnings > 50) {
     throw new Error('SIM_OVERS_PER_INNINGS must be between 1 and 50');
   }

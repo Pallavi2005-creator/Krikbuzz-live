@@ -21,6 +21,8 @@ const REPLAY_PAGE = 500;
 const SNAPSHOT_BALLS = 24;
 const LEADERBOARD_TOP = 20;
 const DRAIN_TIMEOUT_MS = 15_000;
+/** With no ball for this long, ask Postgres whether we missed some (Redis down, or the bowler died). */
+const QUIET_MS = 4000;
 const MAX_SEQ = 2_147_483_647;
 /** A slow client may miss these (they are superseded or available over REST); never balls. */
 const DROPPABLE = new Set(['chat', 'leaderboard']);
@@ -45,6 +47,9 @@ export class RealtimeHub {
     this.metricsTimer = setInterval(() => {
       if (this.wss.clients.size) this.log.info(this.getMetrics(), 'realtime metrics');
     }, metricsLogMs);
+    this.lastBallAt = new Map();
+    this.watchdog = setInterval(() => this.#catchUpQuietRooms(), 1500);
+    this.watchdog.unref();
     this.heartbeat.unref();
     this.metricsTimer.unref();
   }
@@ -59,19 +64,23 @@ export class RealtimeHub {
     });
   }
 
+  /** Fans per match on this instance. */
+  counts() {
+    return Object.fromEntries([...this.rooms].map(([matchId, room]) => [matchId, room.size]));
+  }
+
   clientCount(matchId) {
     return this.rooms.get(matchId)?.size ?? 0;
   }
 
   getMetrics() {
-    const clients = {};
-    for (const [matchId, room] of this.rooms) clients[matchId] = room.size;
-    return this.metrics.snapshot(clients);
+    return this.metrics.snapshot(this.counts());
   }
 
   async close() {
     clearInterval(this.heartbeat);
     clearInterval(this.metricsTimer);
+    clearInterval(this.watchdog);
     this.unsubscribe();
     for (const ws of this.wss.clients) ws.close(1012, 'server restarting');
     await new Promise((resolve) => setTimeout(resolve, this.wss.clients.size ? 200 : 0));
@@ -240,7 +249,25 @@ export class RealtimeHub {
     };
   }
 
+  async #catchUpQuietRooms() {
+    for (const [matchId, room] of this.rooms) {
+      if (Date.now() - (this.lastBallAt.get(matchId) ?? 0) < QUIET_MS) continue;
+      try {
+        const match = await getMatchRow(this.db, matchId);
+        for (const client of room) {
+          if (client.buffering || client.lastSentSeq >= match.last_seq) continue;
+          this.metrics.gapBackfills += 1;
+          client.buffering = true;
+          this.#sync(client, false);
+        }
+      } catch (err) {
+        this.log.warn({ reason: err.message }, 'watchdog check failed');
+      }
+    }
+  }
+
   #broadcast(matchId, message) {
+    if (message.type === 'ball') this.lastBallAt.set(matchId, Date.now());
     const room = this.rooms.get(matchId);
     if (!room) return;
     const item = { message, text: JSON.stringify(message) }; // serialised once for everyone

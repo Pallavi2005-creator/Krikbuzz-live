@@ -1,118 +1,92 @@
 # Krikbuzz Live
 
-A real-time cricket match centre with AI. A ball simulator drives an always-live demo match
-(`demo`), every delivery is stored with an increasing sequence number, and fans get each ball
-over a WebSocket within a second.
+A real-time cricket match centre for the browser. A simulated match never stops: every ball reaches
+every fan within a second, fans predict overs, chat and climb a leaderboard, and AI writes commentary
+and answers questions using only facts from the scorecard. Teams and players are fictional.
 
-> Build status: **Phases 1 to 3 of 4 done** (backend, realtime hub, predictions, chat, AI). The web
-> app, scaling and deployment come in Phase 4.
+**Live link:** _add after deploying (see [docs/DEPLOY.md](docs/DEPLOY.md))_
 
-## Project layout
+[API](docs/API.md) · [Walkthrough answers](docs/WALKTHROUGH.md) · [Deployment](docs/DEPLOY.md)
 
+## Features
+
+| | Requirement | Where |
+|---|---|---|
+| M1 | Sign up, log in; fan and admin roles enforced on the server | `backend/src/services/authService.js`, `middleware/auth.js` |
+| M2 | Every ball stored with a sequence number; correct scoreboard | `backend/src/sim`, `services/scorecard.js` |
+| M3 | Every ball to every fan within 1 s; reconnect replays what was missed | `backend/src/realtime/hub.js`, `frontend/src/lib/matchSocket.js` |
+| M4 | Over predictions: locking, one per over, 10 and 3 points, live leaderboard | `backend/src/services/predictionService.js` |
+| M5 | Fan chat: 5 messages per 10 s, AI moderation | `backend/src/routes/chat.js`, `ai/moderationLlm.js` |
+| M6 | AI commentary from ball data; Ask the match with refusals | `backend/src/ai/commentary.js`, `ask.js`, `factGuard.js` |
+| M7 | Mobile layout; loading, empty and error states; keyboard and screen reader | `frontend/src` |
+| G1 | Hub across 2 instances with Redis pub/sub | `backend/src/redis`, `docker-compose.yml`, `backend/tests/cluster.test.js` |
+| G2 | AI innings summary with 3 highlights | `backend/src/ai/inningsSummary.js` |
+| Bonus | Scorecard that works offline (PWA) | `frontend/src/sw.js`, `lib/storage.js`, `lib/matchStore.js` |
+
+## Architecture
+
+```mermaid
+flowchart LR
+  fans[Fans' browsers] -->|HTTPS and WebSocket| lb[Load balancer]
+  lb --> a[Instance A: API, WebSocket hub, simulator leader]
+  lb --> b[Instance B: API, WebSocket hub, simulator standby]
+  a -->|store ball first| pg[(Postgres)]
+  b -->|replay missed balls| pg
+  a <-->|balls, commentary, chat, leaderboard| redis[(Redis pub/sub)]
+  b <--> redis
+  a --> llm[Groq, Gemini, OpenRouter]
 ```
-backend/    Node.js 20+ (Express 5, ws, Postgres)
-  src/config.js         environment settings
-  src/app.js            Express app (routes, security headers, JSON errors)
-  src/server.js         start-up: migrations, demo match, simulator, HTTP server
-  src/db/               pool, SQL migration runner, seed, migrations/*.sql
-  src/routes/           health, auth, matches
-  src/services/         auth, match queries, scorecard (computeScorecard)
-  src/middleware/       requireAuth, requireRole
-  src/sim/              cricket engine, simulator (advisory-lock leader), persistence
-  src/events/           in-process event bus from the simulator
-  src/realtime/         WebSocket hub, broadcaster (Redis in Phase 4), match events, metrics
-  src/llm/              LLM providers: fallback, timeouts, retries, quotas
-  src/ai/               commentary, Ask the match, fact guard, AI moderation, innings summaries
-  scripts/loadtest/     50-client load test and reconnect test
-  tests/                unit, contract and simulator tests
-frontend/   React + Vite (scaffold; built in Phase 4)
-```
+
+Every instance is the same program and also serves the built website. The one holding the advisory
+lock bowls: it stores a ball, then publishes it. Without `REDIS_URL` a single instance does everything
+in one process. If Redis is down, fans on the bowling instance notice nothing, and the other instances
+read new balls from Postgres every few seconds.
 
 ## Run locally
 
-Requires Node.js 20 or newer. No Postgres install needed: `npm run db:local` runs a real
-Postgres through the `embedded-postgres` npm package (data in `~/.krikbuzz-live/pgdata`).
+Requires Node.js 22 (20 or newer for the backend alone). Postgres needs no install: `db:local` runs a real one from npm.
 
 ```bash
-cd backend
-npm install
-cp .env.example .env          # then set JWT_SECRET (32+ chars), ADMIN_EMAIL, ADMIN_PASSWORD
-npm run db:local              # terminal 1: Postgres on port 54329 (first start takes ~15 s)
-npm run seed                  # migrations + demo match + admin account
-npm run dev                   # terminal 2: API on http://localhost:8080
+cd backend && npm install
+cp .env.example .env          # set JWT_SECRET (32+ characters), ADMIN_EMAIL, ADMIN_PASSWORD; AI keys are optional
+npm run db:local              # terminal 1: Postgres on port 54329
+npm start                     # terminal 2: API on http://localhost:8080
+cd frontend && npm install
+npm run dev                   # terminal 3: website on http://localhost:5173
 ```
 
-To use Supabase or Neon instead, set `DATABASE_URL` to its connection string and `DATABASE_SSL=true`.
+After `npm run build` in `frontend`, the API serves the website itself on http://localhost:8080.
 
-Frontend scaffold: `cd frontend && npm install && npm run dev` (http://localhost:5173, proxies `/api` and `/ws` to :8080).
+**Two instances with Docker:** `docker compose up --build`, then http://localhost:8088 (Postgres,
+Redis, two API instances and nginx). Stop one with `docker compose stop api1`: the other keeps bowling.
+
+## Environment variables
+
+Every variable is explained in [`backend/.env.example`](backend/.env.example) and
+[`frontend/.env.example`](frontend/.env.example). Required: `DATABASE_URL` and `JWT_SECRET`. Hosted
+Postgres also needs `DATABASE_SSL=true`. Secrets are never committed.
 
 ## Tests
 
 ```bash
 cd backend
-npm test
+npm run lint && npm test      # rules, scorecard, API, realtime, AI (mocked), and two real server processes sharing Redis
+CONTRACT_URL=http://localhost:8080 npm run test:contract   # against any running or deployed server
+cd ../frontend
+npm run lint && npm test      # reconnect, de-duplication, scorecard, screens
+npm run build && npm run test:e2e   # phone and desktop browser, accessibility scan, offline and replay
 ```
 
-The suite starts its own throwaway Postgres (or uses `TEST_DATABASE_URL`). It covers the
-scorecard maths, engine invariants over hundreds of random games, every API contract, and the
-live simulator (cadence, seq order, looping, restart, pause/reset, single leader), the WebSocket
-hub (fan-out, replay under load, gap repair, heartbeats, slow clients), predictions and chat.
-All LLM calls are mocked in tests. To check your real keys: set `LIVE_LLM=1` and run `npx vitest run tests/liveLlm`.
+`npm test` starts its own Postgres and a small Redis stand-in; set `TEST_DATABASE_URL` and
+`TEST_REDIS_URL` to use real ones, as CI does. In PowerShell set variables first: `$env:CONTRACT_URL = "https://..."`.
+`LIVE_LLM=1 npx vitest run tests/liveLlm` checks your real AI keys.
 
-With the API running (for options, call the script directly, e.g. `node scripts/loadtest/index.js --url https://... --clients 50 --seconds 40`; PowerShell drops the `--` that `npm run` needs):
+Load and reconnect tests, from `backend` (they work against a deployed address too):
 
 ```bash
-npm run loadtest        # 50 fans: every ball, in order, once, within 1 s
-npm run reconnecttest   # drop for 10 s, reconnect, nothing missed or repeated
+node scripts/loadtest/index.js --url http://localhost:8080 --clients 50 --seconds 40
+node scripts/loadtest/reconnect.js --url http://localhost:8080
 ```
-
-## API
-
-| Method | Path | Notes |
-|---|---|---|
-| GET | `/api/health` | `{ "status": "ok" }` |
-| POST | `/api/auth/signup` | `{email, password, name}` -> 201 `{ token, user }`; duplicate email 409 |
-| POST | `/api/auth/login` | `{email, password}` -> `{ token, user }`; wrong credentials 401 |
-| GET | `/api/matches` | `{ matches: [...] }` with the live score |
-| GET | `/api/matches/:id` | one match |
-| GET | `/api/matches/:id/balls?since=<seq>&limit=<n>` | `{ balls, next, hasMore }`, every ball with seq > since, ascending (limit default 5000, max 10000) |
-| GET | `/api/matches/:id/scorecard?game=<n>` | full scorecard of the current (or given) game |
-| POST | `/api/matches/:id/simulate` | admin only: `{ action: start \| pause \| resume \| reset \| speed, msPerBall? }` (500-3000 ms) |
-| POST | `/api/matches/:id/predictions` | auth: `{innings, over, bucket}`, bucket `0-5`, `6-10` or `11+`; 409 already predicted, 423 locked |
-| GET | `/api/matches/:id/predictions/me?game=<n>` | auth: own predictions (`pending`, `scored` or `void`) |
-| GET | `/api/matches/:id/predictions/window` | the over open for predictions now |
-| GET | `/api/matches/:id/leaderboard?game=<n>` | `{rank, userId, name, points, correct, predictions}` for the current game |
-| POST | `/api/matches/:id/chat` | auth: `{text}` (1-280 chars); 422 blocked (`reason`), 429 over 5 messages per 10 s (`Retry-After`) |
-| GET | `/api/matches/:id/chat?limit=50` | recent messages, oldest first |
-| POST | `/api/matches/:id/ask` | `{question}` -> `{answer, grounded, refused, facts, intent, source}`; 10 a minute per fan or IP (429) |
-| GET | `/api/matches/:id/summary?game=<n>` | latest innings summaries, each with exactly 3 highlights |
-| GET | `/api/metrics` | admin only: connected clients, fan-out times, replays, AI usage |
-
-Auth: `Authorization: Bearer <token>` (JWT, HS256). Roles `fan` and `admin` are checked on the
-server against the database; sign-ups are always fans; the admin comes from `ADMIN_EMAIL` /
-`ADMIN_PASSWORD` via the seed (never through the API). Errors are JSON: `{ "error": "..." }`.
-
-## WebSocket
-
-`ws://localhost:8080/ws?matchId=demo&since=<last seq>&token=<jwt>` (`since` and `token` optional)
-
-- With `since`: every ball after it, in order, then live balls. Reconnect with the last seq you saw.
-- Without `since`: one `snapshot` (scorecard, recent balls, open over, leaderboard), then live balls.
-
-| `type` | When |
-|---|---|
-| `hello` | on connect: who you are and the server time |
-| `ball` | every delivery: `seq`, the ball fields, `scorecard` (score line after it); live ones also have `storedAt` |
-| `prediction_window` | an over opens (`status: open`) or its first ball locks it (`locked`) |
-| `leaderboard` | after each over is scored |
-| `chat` | a fan's message |
-| `commentary` | `seq`, `text`, `source`: a `template` line right after each ball, then maybe an `ai` line for the same `seq` that replaces it |
-| `innings_end`, `match_end` | `innings_end` has `summary` and 3 `highlights`, and may come again with `updated: true` and AI wording. After a reconnect read `scorecard.status` on the replayed balls |
-| `pong` | reply to `{ "type": "ping", "t": <ms> }` |
-
-How gaps are avoided: the socket is subscribed first and live messages are queued, then missed balls
-are read from Postgres and sent, then the queue is flushed without anything already sent. Balls are
-committed before they are published, so none can fall between the two.
 
 ## Prediction rules
 

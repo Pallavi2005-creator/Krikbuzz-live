@@ -1,33 +1,89 @@
-/**
- * Scaffold only: confirms the frontend can reach the API. The full match centre
- * (scoreboard, feed, predictions, chat, Ask the match) is built in Phase 4.
- */
-import { useEffect, useState } from 'react';
+import { Component, useEffect, useRef } from 'react';
+import { Link, Route, Routes, useLocation } from 'react-router-dom';
+import { AuthProvider, useAuth } from './auth.jsx';
+import { offline } from './lib/storage.js';
+import AuthPage from './pages/AuthPage.jsx';
+import MatchList from './pages/MatchList.jsx';
+import MatchCentre from './pages/MatchCentre.jsx';
+
+function Header() {
+  const { user, logout } = useAuth();
+  const { pathname } = useLocation();
+  const next = ['/login', '/signup'].includes(pathname) ? '' : `?next=${encodeURIComponent(pathname)}`;
+  return (
+    <header className="site-header">
+      <Link to="/" className="brand"><span className="brand-ball" aria-hidden="true" />Krikbuzz Live</Link>
+      <nav aria-label="Account">
+        {user ? (
+          <>
+            <span className="user-name">{user.name}</span>
+            <button type="button" className="quiet" onClick={logout}>Log out</button>
+          </>
+        ) : (
+          <>
+            <Link to={`/login${next}`}>Log in</Link>
+            <Link to={`/signup${next}`} className="button small">Sign up</Link>
+          </>
+        )}
+      </nav>
+    </header>
+  );
+}
+
+/** A bug in one page must not leave a blank screen. */
+class ErrorBoundary extends Component {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <section className="card message" role="alert">
+        <h1>This page stopped working</h1>
+        <p>Reloading usually fixes it. The match itself is not affected.</p>
+        <button type="button" onClick={() => offline.clear().then(() => window.location.reload())}>Reload</button>
+      </section>
+    );
+  }
+}
+
+function NotFound() {
+  return (
+    <section className="card message">
+      <h1>Page not found</h1>
+      <p>This address does not lead anywhere.</p>
+      <Link to="/" className="button">See matches</Link>
+    </section>
+  );
+}
 
 export default function App() {
-  const [state, setState] = useState({ loading: true, error: null, matches: [] });
-
+  const { pathname } = useLocation();
+  const main = useRef(null);
+  const first = useRef(true);
   useEffect(() => {
-    fetch('/api/matches')
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
-      .then((data) => setState({ loading: false, error: null, matches: data.matches }))
-      .catch((err) => setState({ loading: false, error: err.message, matches: [] }));
-  }, []);
-
+    if (first.current) first.current = false;
+    else main.current.focus(); // tells screen readers the page changed
+    window.scrollTo(0, 0);
+  }, [pathname]);
   return (
-    <main style={{ fontFamily: 'system-ui, sans-serif', padding: 16, maxWidth: 640, margin: '0 auto' }}>
-      <h1>Krikbuzz Live</h1>
-      {state.loading && <p>Loading matches...</p>}
-      {state.error && <p role="alert">Could not reach the server ({state.error}).</p>}
-      {!state.loading && !state.error && state.matches.length === 0 && <p>No matches yet.</p>}
-      <ul>
-        {state.matches.map((m) => (
-          <li key={m.id}>
-            <strong>{m.title}</strong>
-            {m.score && ` - ${m.score.battingTeam} ${m.score.runs}/${m.score.wickets} (${m.score.overs})`}
-          </li>
-        ))}
-      </ul>
-    </main>
+    <AuthProvider>
+      <a href="#main" className="skip-link">Skip to content</a>
+      <Header />
+      <main id="main" ref={main} tabIndex={-1}>
+        <ErrorBoundary key={pathname}>
+        <Routes>
+          <Route path="/" element={<MatchList />} />
+          <Route path="/match/:id" element={<MatchCentre />} />
+          <Route path="/login" element={<AuthPage key="login" mode="login" />} />
+          <Route path="/signup" element={<AuthPage key="signup" mode="signup" />} />
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+        </ErrorBoundary>
+      </main>
+    </AuthProvider>
   );
 }

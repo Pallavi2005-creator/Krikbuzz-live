@@ -14,7 +14,6 @@ export function notFound(_req, res) {
 }
 
 export function errorHandler(logger) {
-  // eslint-disable-next-line no-unused-vars
   return (err, req, res, _next) => {
     if (err instanceof ZodError) {
       const first = err.issues[0];

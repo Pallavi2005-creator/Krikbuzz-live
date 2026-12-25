@@ -5,6 +5,7 @@
  * the blocklist is let through and logged as unmoderated, because a live chat that stops working
  * whenever a free-tier API does is worse than a rare message the blocklist misses.
  */
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { parseJsonObject } from '../llm/llmService.js';
 
@@ -40,11 +41,23 @@ export async function personalInfoChecker(text) {
   return EMAIL.test(text) || PHONE.test(text) ? { allowed: false, category: 'personal_info', reason: REASONS.personal_info } : { allowed: true };
 }
 
-export function createLlmChecker({ llm, logger, timeoutMs = TIMEOUT_MS, now = Date.now }) {
+export const MODERATION_CACHE_MS = CACHE_TTL_MS;
+
+/** @param {{ sharedCache?: { get(key: string): Promise<object|null>, set(key: string, value: object): Promise<void> } }} opts */
+export function createLlmChecker({ llm, logger, timeoutMs = TIMEOUT_MS, sharedCache = null, now = Date.now }) {
   const log = logger.child({ component: 'moderation' });
   const cache = new Map(); // text -> { at, verdict: Promise } (also joins identical messages in flight)
 
-  async function classify(text) {
+  async function classify(text, key) {
+    const id = createHash('sha256').update(key).digest('hex');
+    const known = await sharedCache?.get(id);
+    if (known) return known;
+    const verdict = await askLlm(text);
+    sharedCache?.set(id, verdict); // for the other instances; not awaited
+    return verdict;
+  }
+
+  async function askLlm(text) {
     const reply = await llm.complete({ feature: 'moderation', json: true, temperature: 0, maxTokens: 40, timeoutMs, system: SYSTEM, user: JSON.stringify({ message: text }) });
     const parsed = verdictSchema.safeParse(parseJsonObject(reply));
     if (!parsed.success) throw new Error('unusable reply');
@@ -58,7 +71,7 @@ export function createLlmChecker({ llm, logger, timeoutMs = TIMEOUT_MS, now = Da
     const hit = cache.get(key);
     let verdict = hit && now() - hit.at < CACHE_TTL_MS ? hit.verdict : null;
     if (!verdict) {
-      verdict = classify(text);
+      verdict = classify(text, key);
       cache.set(key, { at: now(), verdict });
       if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
       verdict.catch(() => cache.delete(key)); // failures are not remembered

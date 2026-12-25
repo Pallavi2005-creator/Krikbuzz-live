@@ -79,6 +79,9 @@ export class MatchSimulator {
       this.client = client;
       this.onClientError = (err) => this.#loseLeadership(err);
       client.on('error', this.onClientError);
+      // If this host vanishes without closing the connection, Postgres notices in seconds and
+      // frees the lock, instead of after the default two hours. Not supported everywhere.
+      await client.query('SET tcp_keepalives_idle = 5; SET tcp_keepalives_interval = 2; SET tcp_keepalives_count = 3').catch(() => {});
       await this.#loadState();
       this.log.info({ gameNo: this.match.game_no, lastSeq: this.match.last_seq }, 'simulator is the leader');
       this.#schedule(0);

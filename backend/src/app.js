@@ -2,6 +2,8 @@
 import express from 'express';
 import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
+import { cors } from './middleware/cors.js';
+import { website } from './website.js';
 import { errorHandler, notFound } from './errors.js';
 import { healthRouter } from './routes/health.js';
 import { authRouter } from './routes/auth.js';
@@ -20,7 +22,8 @@ import { createModerator } from './services/moderation.js';
 /**
  * @param {{ db: import('pg').Pool, bus: import('node:events').EventEmitter, logger: any,
  *           broadcaster?: any, moderator?: any, chatLimiter?: any, askLimiter?: any,
- *           ask?: AskService, getMetrics?: () => object, getAiMetrics?: () => object }} deps
+ *           ask?: AskService, getMetrics?: () => object, getAiMetrics?: () => object,
+ *           corsOrigins?: string[], websiteDir?: string }} deps
  */
 export function createApp({
   db,
@@ -33,11 +36,19 @@ export function createApp({
   ask = new AskService({ db, logger, llm: new LlmService({ providers: [], logger }) }),
   getMetrics = () => ({}),
   getAiMetrics = null,
+  corsOrigins = [],
+  websiteDir = null,
 }) {
   const app = express();
   app.disable('x-powered-by');
-  app.set('trust proxy', 1);
-  app.use(helmet({ crossOriginEmbedderPolicy: false }));
+  app.set('trust proxy', config.trustProxy);
+  app.use(helmet({
+    crossOriginEmbedderPolicy: false,
+    contentSecurityPolicy: {
+      directives: { 'connect-src': ["'self'", 'ws:', 'wss:'], 'upgrade-insecure-requests': null }, // also served over plain http locally
+    },
+  }));
+  if (corsOrigins.length) app.use('/api', cors(corsOrigins));
   app.use(
     pinoHttp({
       logger,
@@ -55,6 +66,9 @@ export function createApp({
   app.use('/api/matches/:id', aiRouter({ db, ask, askLimiter }));
   app.use('/api/metrics', metricsRouter(db, getMetrics, getAiMetrics));
   app.use('/api', notFound);
+  const site = websiteDir && website(websiteDir);
+  if (site) app.use(site);
+  app.use(notFound);
 
   app.use(errorHandler(logger));
   return app;

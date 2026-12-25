@@ -16,7 +16,10 @@
     "loadtest": "node scripts/loadtest/index.js",
     "reconnecttest": "node scripts/loadtest/reconnect.js",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "lint": "eslint .",
+    "test:contract": "vitest run --config vitest.contract.config.js",
+    "e2e:server": "node scripts/e2e-server.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
@@ -24,15 +27,19 @@
     "express": "^5.3.0",
     "express-rate-limit": "^8.7.6",
     "helmet": "^9.0.0",
+    "ioredis": "^6.2.0",
     "jsonwebtoken": "^9.0.3",
     "pg": "^8.23.1",
     "pino": "^10.4.0",
     "pino-http": "^11.0.0",
     "ws": "^8.23.4",
-    "zod": "^3.25.76"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "embedded-postgres": "^19.0.0-beta.20",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
     "supertest": "^7.3.2",
     "vitest": "^5.1.2"
   }
