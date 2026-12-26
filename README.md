@@ -4,7 +4,7 @@ A real-time cricket match centre for the browser. A simulated match never stops:
 every fan within a second, fans predict overs, chat and climb a leaderboard, and AI writes commentary
 and answers questions using only facts from the scorecard. Teams and players are fictional.
 
-**Live link:** _add after deploying (see [docs/DEPLOY.md](docs/DEPLOY.md))_
+**Live link:** https://krikbuzz-live-zuo3.onrender.com
 
 [Architecture](docs/ARCHITECTURE.md) · [API](docs/API.md) · [Walkthrough answers](docs/WALKTHROUGH.md) · [Deployment](docs/DEPLOY.md)
 
