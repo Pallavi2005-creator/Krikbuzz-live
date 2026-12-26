@@ -6,7 +6,7 @@ and answers questions using only facts from the scorecard. Teams and players are
 
 **Live link:** _add after deploying (see [docs/DEPLOY.md](docs/DEPLOY.md))_
 
-[API](docs/API.md) · [Walkthrough answers](docs/WALKTHROUGH.md) · [Deployment](docs/DEPLOY.md)
+[Architecture](docs/ARCHITECTURE.md) · [API](docs/API.md) · [Walkthrough answers](docs/WALKTHROUGH.md) · [Deployment](docs/DEPLOY.md)
 
 ## Features
 
