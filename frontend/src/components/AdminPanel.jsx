@@ -24,7 +24,8 @@ export default function AdminPanel({ matchId, match, onChange }) {
   }
 
   return (
-    <section className="card admin" aria-labelledby="admin-title">
+    <section className="admin" aria-labelledby="admin-title">
+      <div className="wrap">
       <h2 id="admin-title">Simulator <span className="muted">{state}</span></h2>
       <div className="admin-controls">
         {state === 'running'
@@ -38,6 +39,7 @@ export default function AdminPanel({ matchId, match, onChange }) {
         <button type="button" className="quiet" disabled={busy} onClick={() => window.confirm('Abandon this match and start a new one for everyone?') && control({ action: 'reset' })}>Start a new match</button>
       </div>
       <Alert>{error}</Alert>
+      </div>
     </section>
   );
 }

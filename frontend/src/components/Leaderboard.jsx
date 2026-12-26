@@ -5,7 +5,7 @@ export default function Leaderboard({ state }) {
   const { leaderboard } = state;
   const listed = leaderboard.some((r) => r.userId === user?.id);
   return (
-    <section className="card" aria-labelledby="board-title">
+    <section className="block" aria-labelledby="board-title">
       <h2 id="board-title">Leaderboard <span className="muted">this match</span></h2>
       {leaderboard.length === 0 ? <p className="empty">Nobody has predicted in this match yet. Be the first.</p> : (
         <table className="leaderboard">

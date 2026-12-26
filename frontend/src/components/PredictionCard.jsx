@@ -39,7 +39,7 @@ export default function PredictionCard({ matchId, state, disabled }) {
   const chosen = mine?.find((p) => sameOver(p, open));
   const past = (mine ?? []).filter((p) => p !== chosen).reverse();
   return (
-    <section className="card predict" aria-labelledby="predict-title">
+    <section className="block predict" aria-labelledby="predict-title">
       <h2 id="predict-title">Predict the over</h2>
       {isOpen ? (
         <>

@@ -28,7 +28,7 @@ export default function AskMatch({ matchId, disabled }) {
   }
 
   return (
-    <section className="card" aria-labelledby="ask-title">
+    <section className="block" aria-labelledby="ask-title">
       <h2 id="ask-title">Ask the match</h2>
       <p className="muted small-text">Answers use only this match’s scorecard. If it is not in there, you will be told.</p>
       <form className="inline-form" onSubmit={(e) => { e.preventDefault(); ask(question); }}>

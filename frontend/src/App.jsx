@@ -1,7 +1,8 @@
 import { Component, useEffect, useRef } from 'react';
-import { Link, Route, Routes, useLocation } from 'react-router-dom';
+import { Link, NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth.jsx';
 import { offline } from './lib/storage.js';
+import Footer from './components/Footer.jsx';
 import AuthPage from './pages/AuthPage.jsx';
 import MatchList from './pages/MatchList.jsx';
 import MatchCentre from './pages/MatchCentre.jsx';
@@ -12,8 +13,13 @@ function Header() {
   const next = ['/login', '/signup'].includes(pathname) ? '' : `?next=${encodeURIComponent(pathname)}`;
   return (
     <header className="site-header">
+      <div className="wrap">
       <Link to="/" className="brand"><span className="brand-ball" aria-hidden="true" />Krikbuzz Live</Link>
-      <nav aria-label="Account">
+      <nav aria-label="Main" className="main-nav">
+        <NavLink to="/" end>Matches</NavLink>
+        <NavLink to="/match/demo">Match centre</NavLink>
+      </nav>
+      <nav aria-label="Account" className="account">
         {user ? (
           <>
             <span className="user-name">{user.name}</span>
@@ -26,6 +32,7 @@ function Header() {
           </>
         )}
       </nav>
+      </div>
     </header>
   );
 }
@@ -41,7 +48,7 @@ class ErrorBoundary extends Component {
   render() {
     if (!this.state.failed) return this.props.children;
     return (
-      <section className="card message" role="alert">
+      <section className="block message" role="alert">
         <h1>This page stopped working</h1>
         <p>Reloading usually fixes it. The match itself is not affected.</p>
         <button type="button" onClick={() => offline.clear().then(() => window.location.reload())}>Reload</button>
@@ -52,7 +59,7 @@ class ErrorBoundary extends Component {
 
 function NotFound() {
   return (
-    <section className="card message">
+    <section className="block message">
       <h1>Page not found</h1>
       <p>This address does not lead anywhere.</p>
       <Link to="/" className="button">See matches</Link>
@@ -84,6 +91,7 @@ export default function App() {
         </Routes>
         </ErrorBoundary>
       </main>
+      <Footer />
     </AuthProvider>
   );
 }

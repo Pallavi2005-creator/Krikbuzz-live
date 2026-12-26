@@ -9,8 +9,9 @@ import Chat from '../src/components/Chat.jsx';
 import Leaderboard from '../src/components/Leaderboard.jsx';
 import PredictionCard from '../src/components/PredictionCard.jsx';
 import Scoreboard from '../src/components/Scoreboard.jsx';
+import AtTheCrease from '../src/components/AtTheCrease.jsx';
 import FullScorecard from '../src/components/FullScorecard.jsx';
-import BallFeed from '../src/components/BallFeed.jsx';
+import BallFeed, { groupByOver } from '../src/components/BallFeed.jsx';
 import { createAnnouncer } from '../src/lib/announcer.js';
 import { ballsUntilLock, initialState, reduce } from '../src/lib/matchState.js';
 import { safeNext } from '../src/pages/AuthPage.jsx';
@@ -29,12 +30,13 @@ beforeEach(() => vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 2
 describe('scoreboard', () => {
   it('shows score, overs, rates, batters, bowler and this over', () => {
     const { scorecard, balls } = stateAt(40);
-    show(<Scoreboard match={match} scorecard={scorecard} status="live" lastBall={balls[0]} />);
+    show(<><Scoreboard match={match} scorecard={scorecard} status="live" /><AtTheCrease scorecard={scorecard} lastBall={balls[0]} /></>);
     const innings = scorecard.innings[0];
     expect(screen.getByTestId('score')).toHaveTextContent(`${innings.runs}/${innings.wickets}`);
     expect(screen.getByText(innings.overs)).toBeInTheDocument();
-    expect(within(screen.getByRole('list', { name: 'At the crease' })).getAllByRole('listitem')).toHaveLength(innings.atCrease.length);
-    expect(screen.getByRole('list', { name: 'Bowling' })).toHaveTextContent(balls[0].bowler);
+    expect(screen.getByText('Yet to bat')).toBeInTheDocument();
+    for (const name of innings.atCrease) expect(screen.getByRole('table', { name: 'At the crease' })).toHaveTextContent(name);
+    expect(screen.getByRole('table', { name: 'Bowling' })).toHaveTextContent(balls[0].bowler);
     expect(within(screen.getByRole('list', { name: 'This over' })).getAllByRole('listitem')).toHaveLength(innings.lastOver.length);
     expect(screen.queryByText('Target')).toBeNull();
   });
@@ -50,6 +52,25 @@ describe('scoreboard', () => {
     rerender(<Scoreboard match={match} scorecard={over} status="offline" />);
     expect(screen.getByText(over.result)).toBeInTheDocument();
     expect(screen.getByText('Offline')).toBeInTheDocument();
+  });
+
+  it('shows both teams, and the first score stays visible in the chase', () => {
+    const { scorecard } = stateAt(messages.findIndex((m) => m.innings === 2) + 10);
+    render(<Scoreboard match={match} scorecard={scorecard} status="live" />);
+    const [first, second] = scorecard.innings;
+    expect(screen.getByText(`${first.runs}/${first.wickets}`)).toBeInTheDocument();
+    expect(screen.getByTestId('score')).toHaveTextContent(`${second.runs}/${second.wickets}`);
+  });
+
+  it('groups the feed by over, and shows earlier overs on request', async () => {
+    const { balls } = [...messages.slice(0, 40)].reduce(reduce, initialState);
+    const groups = groupByOver(balls);
+    expect(groups.flatMap((g) => g.balls)).toEqual(balls);
+    expect(groups.map((g) => g.over)).toEqual([...new Set(balls.map((b) => b.over))]);
+    render(<BallFeed balls={balls} />);
+    expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(3);
+    await userEvent.click(screen.getByRole('button', { name: 'Show earlier overs' }));
+    expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(groups.length);
   });
 
   it('renders the full scorecard, and empty states before the first ball', () => {

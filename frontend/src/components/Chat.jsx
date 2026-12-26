@@ -46,7 +46,7 @@ export default function Chat({ matchId, messages, disabled, onSent }) {
   }
 
   return (
-    <section className="card chat" aria-labelledby="chat-title">
+    <section className="block chat" aria-labelledby="chat-title">
       <h2 id="chat-title">Fan chat</h2>
       {messages === null && !disabled && <Skeleton label="Loading chat" />}
       {messages === null && disabled && <p className="empty">Chat loads when you are back online.</p>}

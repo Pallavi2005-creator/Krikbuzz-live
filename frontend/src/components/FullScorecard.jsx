@@ -1,7 +1,7 @@
 export default function FullScorecard({ scorecard }) {
-  if (!scorecard.innings.length) return <section className="card"><h2>Scorecard</h2><p className="empty">The scorecard appears after the first ball.</p></section>;
+  if (!scorecard.innings.length) return <section className="block"><h2>Scorecard</h2><p className="empty">The scorecard appears after the first ball.</p></section>;
   return (
-    <section className="card" aria-labelledby="card-title">
+    <section className="block" aria-labelledby="card-title">
       <h2 id="card-title">Scorecard</h2>
       {[...scorecard.innings].reverse().map((i) => (
         <details key={`${scorecard.gameNo}-${i.innings}`} open={i.innings === scorecard.currentInnings}>

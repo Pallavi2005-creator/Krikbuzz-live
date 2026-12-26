@@ -30,7 +30,7 @@ export default function AuthPage({ mode }) {
   }
 
   return (
-    <section className="card auth">
+    <section className="block auth">
       <h1>{signup ? 'Create your account' : 'Log in'}</h1>
       <p className="muted">Predict overs, join the chat and climb the leaderboard. Watching needs no account.</p>
       <form onSubmit={submit}>
