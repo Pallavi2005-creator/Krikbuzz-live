@@ -94,6 +94,14 @@ describe('fact guard', () => {
     'Arjun Rao has 46 runs.', 'He has thirty-one balls behind him.', 'Arjun Rao has 30 runs off 45 balls.', 'That is 45 wickets!',
     'Arjun Rao reaches a half-century.', 'Vikram Menon has 45.', 'Virat Kohli has 45.', 'His career average is 45.', 'A hat-trick of sorts, 45 runs.', 'He is on 45, a couple short.',
   ])('rejects %j', (text) => expect(checkAgainstFacts(text, facts).ok).toBe(false));
+  it('allows match situations only if the facts state them', () => {
+    const source = 'Rahul Thakur top-scored with 41 runs off 37 balls.';
+    expect(checkAgainstFacts('Rahul Thakur led the way with 41 off 37 balls.', [source]).ok).toBe(true);
+    for (const claim of ['led the chase with', 'played a winning knock of', 'set up the victory with']) {
+      expect(checkAgainstFacts(`Rahul Thakur ${claim} 41 runs off 37 balls.`, [source]).ok).toBe(false);
+    }
+    expect(checkAgainstFacts('Hawks are chasing 148 to win.', ['The chase: Hawks need 148 to win.']).ok).toBe(true);
+  });
   it('reads numbers as digits and words', () => {
     expect(extractNumbers('45/2 in 6.3, twenty-one, second innings, no one')).toEqual([45, 2, 6.3, 21, 2]);
   });

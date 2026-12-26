@@ -98,7 +98,7 @@ export function validateCommentary(text, context) {
   }
   if (swapsRoles(line, ball)) return { ok: false, reason: 'mixes up batter and bowler' };
   if (ball.isWicket && !/\b(wicket|out|bowled|caught|lbw|gone|dismissed|departs|falls|strikes)\b/i.test(line)) return { ok: false, reason: 'misses the wicket' };
-  const check = checkAgainstFacts(line, facts);
+  const check = checkAgainstFacts(line, ball.innings === 2 ? [...facts, 'chase to win'] : facts);
   return check.ok ? { ok: true, text: line } : check;
 }
 

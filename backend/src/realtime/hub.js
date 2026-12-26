@@ -9,6 +9,9 @@
  * A ball is always committed before it is published, so it is either in the read (2), in the
  * queue (3), or both, and lastSentSeq removes the overlap. If a live ball ever arrives with a
  * hole before it, the socket goes back to step 2 instead of showing a gap.
+ *
+ * Fans often join together (start of a match, after an outage), so the reads of step 2 are shared:
+ * fifty fans with the same since cost the same few queries as one. See #shared().
  */
 import { WebSocket, WebSocketServer } from 'ws';
 import { getBallsSince, getGameBalls, getMatchRow, toApiMatch, withScorecards } from '../services/matchService.js';
@@ -23,6 +26,9 @@ const LEADERBOARD_TOP = 20;
 const DRAIN_TIMEOUT_MS = 15_000;
 /** With no ball for this long, ask Postgres whether we missed some (Redis down, or the bowler died). */
 const QUIET_MS = 4000;
+/** How long a finished read may serve other joining fans, if nothing is broadcast meanwhile. */
+const SHARE_MS = 1000;
+const MAX_SHARED = 100;
 const MAX_SEQ = 2_147_483_647;
 /** A slow client may miss these (they are superseded or available over REST); never balls. */
 const DROPPABLE = new Set(['chat', 'leaderboard']);
@@ -41,6 +47,7 @@ export class RealtimeHub {
     this.metrics = new RealtimeMetrics();
     /** @type {Map<string, Set<object>>} matchId -> clients */
     this.rooms = new Map();
+    this.reads = new Map(); // matchId -> Map(key -> promise), see #shared()
     this.wss = new WebSocketServer({ noServer: true, maxPayload: 2048 });
     this.unsubscribe = broadcaster.subscribe((matchId, message) => this.#broadcast(matchId, message));
     this.heartbeat = setInterval(() => this.#checkAlive(), heartbeatMs);
@@ -99,7 +106,7 @@ export class RealtimeHub {
       since = Number(rawSince);
       if (!/^\d+$/.test(rawSince) || since > MAX_SEQ) return reject(socket, 400, 'since must be an integer of 0 or more');
     }
-    if (!(await getMatchRow(this.db, matchId))) return reject(socket, 404, 'Match not found');
+    if (!(await this.#matchRow(matchId))) return reject(socket, 404, 'Match not found');
     const user = await this.#identify(url.searchParams.get('token'));
     if (socket.destroyed) return undefined;
     this.wss.handleUpgrade(req, socket, head, (ws) => this.#connect(ws, { matchId, since, user }));
@@ -170,18 +177,20 @@ export class RealtimeHub {
   /** Steps 2 and 3 above. Runs once on connect, and again if a live ball reveals a gap. */
   async #sync(client, initial) {
     try {
-      const match = await getMatchRow(this.db, client.matchId);
-      // A since ahead of the match means the history was wiped: start again from a snapshot.
-      if (initial && client.lastSentSeq !== null && client.lastSentSeq > match.last_seq) client.lastSentSeq = null;
+      let match = await this.#matchRow(client.matchId);
+      if (initial && client.lastSentSeq > match.last_seq) {
+        match = await getMatchRow(this.db, client.matchId); // the shared row may be a moment old
+        // A since ahead of the match means the history was wiped: start again from a snapshot.
+        if (client.lastSentSeq > match.last_seq) client.lastSentSeq = null;
+      }
 
       if (client.lastSentSeq === null) {
         await this.#sendSnapshot(client, match);
       } else {
+        const extras = initial ? this.#shared(match.id, 'extras', () => this.#extras(match)) : null;
+        extras?.catch(() => {}); // awaited below; the replay may fail first
         await this.#replay(client, match);
-        if (initial) {
-          this.#send(client, { type: 'prediction_window', ...(await getPredictionWindow(this.db, match)) });
-          this.#send(client, await this.#leaderboardMessage(match));
-        }
+        for (const text of (await extras) ?? []) this.#sendText(client, text);
       }
       while (client.queue.length && isOpen(client)) {
         const item = client.queue[0];
@@ -205,10 +214,15 @@ export class RealtimeHub {
     let hasMore = true;
     let sent = 0;
     while (hasMore && isOpen(client)) {
-      const page = await getBallsSince(this.db, client.matchId, client.lastSentSeq, REPLAY_PAGE);
-      for (const item of await withScorecards(this.db, match, page.balls)) {
-        this.#send(client, ballMessage(item));
-        client.lastSentSeq = item.ball.seq;
+      const since = client.lastSentSeq;
+      const page = await this.#shared(match.id, `since:${since}`, async () => {
+        const { balls, hasMore: more } = await getBallsSince(this.db, match.id, since, REPLAY_PAGE);
+        const items = await withScorecards(this.db, match, balls);
+        return { hasMore: more, balls: items.map((item) => ({ seq: item.ball.seq, text: JSON.stringify(ballMessage(item)) })) };
+      });
+      for (const { seq, text } of page.balls) {
+        this.#sendText(client, text);
+        client.lastSentSeq = seq;
         sent += 1;
       }
       hasMore = page.hasMore;
@@ -221,6 +235,12 @@ export class RealtimeHub {
   }
 
   async #sendSnapshot(client, match) {
+    const { seq, text } = await this.#shared(match.id, 'snapshot', () => this.#snapshot(match));
+    this.#sendText(client, text);
+    client.lastSentSeq = seq;
+  }
+
+  async #snapshot(match) {
     const balls = match.game_no > 0 ? await getGameBalls(this.db, match.id, match.game_no) : [];
     const scorecard = computeScorecard(balls, { oversPerInnings: match.overs_per_innings, gameNo: match.game_no });
     const seq = balls.length ? balls[balls.length - 1].seq : match.last_seq;
@@ -228,7 +248,7 @@ export class RealtimeHub {
       getPredictionWindow(this.db, match),
       this.#leaderboardMessage(match),
     ]);
-    this.#send(client, {
+    const text = JSON.stringify({
       type: 'snapshot',
       seq,
       match: { ...toApiMatch(match, scorecard), lastSeq: seq },
@@ -237,7 +257,38 @@ export class RealtimeHub {
       predictionWindow: window,
       leaderboard: leaderboard.leaderboard,
     });
-    client.lastSentSeq = seq;
+    return { seq, text };
+  }
+
+  /** What a reconnecting fan gets after the missed balls: the open over and the leaderboard. */
+  async #extras(match) {
+    const [window, leaderboard] = await Promise.all([getPredictionWindow(this.db, match), this.#leaderboardMessage(match)]);
+    return [JSON.stringify({ type: 'prediction_window', ...window }), JSON.stringify(leaderboard)];
+  }
+
+  #matchRow(matchId) {
+    return this.#shared(matchId, 'match', () => getMatchRow(this.db, matchId));
+  }
+
+  /**
+   * One database read for all fans who need the same thing at the same moment. Any broadcast that
+   * could make a read out of date forgets it (see #broadcast), so whoever shares a read was already
+   * subscribed when the next change came, and has that change in their queue: exactly the guarantee
+   * they would have with a read of their own.
+   */
+  #shared(matchId, key, load) {
+    if (!this.reads.has(matchId)) this.reads.set(matchId, new Map());
+    const reads = this.reads.get(matchId);
+    if (reads.has(key)) return reads.get(key);
+    const read = load();
+    if (reads.size >= MAX_SHARED) return read;
+    reads.set(key, read);
+    const forget = () => {
+      if (reads.get(key) === read) reads.delete(key);
+      if (!reads.size && this.reads.get(matchId) === reads) this.reads.delete(matchId);
+    };
+    read.then(() => setTimeout(forget, SHARE_MS).unref(), forget);
+    return read;
   }
 
   async #leaderboardMessage(match) {
@@ -268,6 +319,7 @@ export class RealtimeHub {
 
   #broadcast(matchId, message) {
     if (message.type === 'ball') this.lastBallAt.set(matchId, Date.now());
+    if (message.type !== 'chat') this.reads.delete(matchId); // chat is in none of the shared reads
     const room = this.rooms.get(matchId);
     if (!room) return;
     const item = { message, text: JSON.stringify(message) }; // serialised once for everyone
@@ -327,7 +379,11 @@ export class RealtimeHub {
   }
 
   #send(client, message) {
-    if (isOpen(client)) client.ws.send(JSON.stringify(message), ignoreSendError);
+    this.#sendText(client, JSON.stringify(message));
+  }
+
+  #sendText(client, text) {
+    if (isOpen(client)) client.ws.send(text, ignoreSendError);
   }
 
   #checkAlive() {

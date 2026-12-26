@@ -1,7 +1,7 @@
 /** The WebSocket hub on a real HTTP server, with the real simulator bowling fast. */
 import http from 'node:http';
 import WebSocket from 'ws';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import { createBus } from '../src/events/bus.js';
 import { logger } from '../src/logger.js';
@@ -79,6 +79,35 @@ describe('fan-out', () => {
     expect(fanout.balls).toBeGreaterThan(0);
     expect(fanout.maxMs).toBeLessThan(1000);
     expect(clients[0].of('ball')[0]).toMatchObject({ seq: 1, over: 1, scorecard: { innings: 1, runs: expect.any(Number), overs: expect.any(String) } });
+  });
+});
+
+describe('fans joining together', () => {
+  it.each([['with a since', '&since=3', 'ball'], ['without', '', 'snapshot']])('%s share the database reads', async (_name, since, type) => {
+    await insertDemoBalls(pool, 8, { oversPerInnings: 2 });
+    await boot({ simulate: false });
+    const query = vi.spyOn(pool, 'query');
+    const clients = Array.from({ length: 50 }, () => connect(`matchId=demo${since}`));
+    await waitFor(() => clients.every((c) => c.of(type).length && (type === 'snapshot' || c.of('leaderboard').length)), 'everyone served');
+    const reads = query.mock.calls.length;
+    query.mockRestore();
+    if (since) for (const c of clients) expect(c.seqs()).toEqual([4, 5, 6, 7, 8]);
+    else for (const c of clients) expect(c.of('snapshot')[0].seq).toBe(8);
+    expect(reads).toBeLessThan(20); // was about 6 for each of the 50
+  });
+
+  it('never serves a read from before the latest ball', async () => {
+    await insertDemoBalls(pool, 8, { oversPerInnings: 2 });
+    await boot({ simulate: false });
+    const first = connect('matchId=demo&since=3');
+    await waitFor(() => first.of('leaderboard').length);
+    await insertDemoBalls(pool, 1, { oversPerInnings: 2 });
+    env.broadcaster.publish('demo', { type: 'ball', seq: 9, storedAt: new Date().toISOString() });
+    const second = connect('matchId=demo&since=3');
+    const third = connect();
+    await waitFor(() => second.of('leaderboard').length && third.of('snapshot').length);
+    expect(second.seqs()).toEqual([4, 5, 6, 7, 8, 9]);
+    expect(third.of('snapshot')[0].seq).toBe(9);
   });
 });
 

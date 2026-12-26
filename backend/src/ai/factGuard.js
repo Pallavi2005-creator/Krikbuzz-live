@@ -4,7 +4,8 @@
  *   - every number, as digits ("45", "8.53", "45/2") or words ("forty-five"), 1-decimal rounding allowed;
  *   - every "number + unit" pair: with 45 runs off 30 balls, "30 runs" is refused although 30 is a fact;
  *   - every player, team or other proper name;
- *   - milestone words that are statistics in disguise (century, duck, hat-trick, maiden...).
+ *   - milestone words that are statistics in disguise (century, duck, hat-trick, maiden...);
+ *   - match situations ("led the chase", "winning knock"), which may be false for this innings.
  * Anything refused is replaced by a template built from the same facts.
  */
 import { SQUADS } from '../sim/teams.js';
@@ -22,6 +23,7 @@ const IDIOMS = /\b(no[- ]one|one of|one another|this one|that one|one[- ]sided)\
 const CLAIMS = [
   /\b(half[- ]centur(?:y|ies))\b/i, /\b(?<!half[- ])(centur(?:y|ies)|hundred|ton)\b/i, /\b(hat[- ]?trick)\b/i, /\b(maidens?)\b/i,
   /\b(golden duck|duck)\b/i, /\b(dozen|couple|double|triple|twice|thrice|brace)\b/i, /\b(record|career|debut|average)\b/i,
+  /\b(chas(?:e[sd]?|ing))\b/i, /\b(wins?|won|winning|victor(?:y|ious))\b/i,
 ];
 const UNITS = [
   ['runs', 'runs?'], ['balls', 'balls?|deliver(?:y|ies)'], ['wickets', 'wickets?|scalps?'], ['fours', 'fours?'], ['sixes', 'six(?:es)?'],
